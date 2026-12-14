@@ -1615,7 +1615,9 @@ function explainHttp(status,bodyText){
   let msg=""; try{const j=JSON.parse(bodyText);msg=(j.error&&(j.error.message||j.error))||j.message||j.detail||"";if(typeof msg!=="string")msg=JSON.stringify(msg);}catch(e){}
   const lower=(msg+" "+bodyText).toLowerCase();
   if(status===401||status===403)return{t:"API key rejected",d:"NEAR AI didn't accept your key. Re-paste it in Settings (no extra spaces), or make a new one on cloud.near.ai."};
-  if(status===402||/insufficient|credit|balance|quota|limit exceeded|spend/.test(lower))return{t:"Out of credit / limit reached",d:"Your key's spend limit or account balance looks used up. Check or raise it on cloud.near.ai."};
+  const busy=status===429||/rate.?limit|too many requests|capacity|overloaded|try again/.test(lower);
+  const credit=/insufficient[^.]{0,20}(credit|balance|fund|quota)|out of credit|spend(ing)? limit|credit limit|quota exceeded|payment required/.test(lower);
+  if(status===402||(credit&&!busy&&status<500))return{t:"Out of credit / limit reached",credit:true,d:"NEAR AI answered as if your key's spend limit or balance were used up"+(msg?" (it said: \u201c"+msg.slice(0,200)+"\u201d)":"")+". If your balance on cloud.near.ai is fine, this was a hiccup on their side."};
   if(status===404||/model.*(not found|does not exist|unknown)/.test(lower))return{t:"Model not found",d:"NEAR AI doesn't recognise the model name. Check it in Settings — the default is "+DEFAULT_MODEL+"."};
   if(status===429)return{t:"Rate limited",d:"Too many requests, or the model is at capacity. Wait 10–30 seconds and retry."};
   if(status===400||status===422)return{t:"Request rejected ("+status+")",d:(msg||"The server didn't accept a parameter.")+(cfg.tempOn?" Try setting temperature back to 'auto'.":"")};
@@ -2060,7 +2062,8 @@ async function runCompletionInner(c,step,idle,retry){
       headers:{"Authorization":"Bearer "+cfg.key,"Content-Type":"application/json"},body:JSON.stringify(payload)});
     R.headersAt=performance.now(); ev("HTTP "+res.status+" received");
     if(!res.ok){rawBody=await res.text();errInfo=explainHttp(res.status,rawBody);
-      if((res.status===408||res.status===429||res.status>=500)&&!/^Out of credit/.test(errInfo.t)){errInfo.retry=true;if(res.status===429)errInfo.wait=10000;}
+      if(errInfo.credit){errInfo.retry=true;errInfo.slow=true;errInfo.wait=3000;}   // sometimes a false alarm: try once more before showing it
+      else if(res.status===408||res.status===429||res.status>=500){errInfo.retry=true;if(res.status===429)errInfo.wait=10000;}
       throw new Error("__http");}
     okRes=res;
     lk="L"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
